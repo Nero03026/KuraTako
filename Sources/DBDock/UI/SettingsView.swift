@@ -3,7 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(InstanceStore.self) private var store
-    @State private var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
         @Bindable var bindableStore = store
@@ -13,57 +13,36 @@ struct SettingsView: View {
                 Toggle("登入 macOS 時自動啟動 DBDock", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, enabled in
                         do {
-                            if enabled {
-                                try SMAppService.mainApp.register()
-                            } else {
-                                try SMAppService.mainApp.unregister()
-                            }
+                            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
                         } catch {
                             store.bannerMessage = "無法更新登入自啟動設定（需以 .app 打包執行）：\(error.localizedDescription)"
                             launchAtLogin = SMAppService.mainApp.status == .enabled
                         }
                     }
-
                 Picker("結束應用程式時", selection: $bindableStore.settings.quitBehavior) {
-                    ForEach(QuitBehavior.allCases) { behavior in
-                        Text(behavior.label).tag(behavior)
-                    }
+                    ForEach(QuitBehavior.allCases) { Text($0.label).tag($0) }
                 }
-
                 Toggle("自動掃描本機 Homebrew 資料庫執行檔", isOn: $bindableStore.settings.autoScanHomebrew)
             }
 
             Section("外部工具整合") {
-                let terminals = ExternalAppBridge.installedTerminals()
                 Picker("預設終端機", selection: $bindableStore.settings.preferredTerminalBundleID) {
-                    ForEach(terminals) { terminal in
-                        Text(terminal.name).tag(terminal.id)
-                    }
+                    ForEach(ExternalAppBridge.installedTerminals()) { Text($0.name).tag($0.id) }
                 }
-
                 let clients = ExternalAppBridge.installedDBClients()
                 if !clients.isEmpty {
                     Picker("偏好資料庫工具", selection: $bindableStore.settings.preferredDBClientBundleID) {
-                        ForEach(clients) { client in
-                            Text(client.name).tag(client.id)
-                        }
+                        ForEach(clients) { Text($0.name).tag($0.id) }
                     }
                 }
             }
 
             Section("遠端版本中心與儲存位置") {
-                TextField("Manifest JSON URL", text: $bindableStore.settings.manifestURL)
-                    .font(.callout.monospaced())
-
+                TextField("Manifest JSON URL", text: $bindableStore.settings.manifestURL).font(.callout.monospaced())
                 LabeledContent("資料根目錄") {
                     HStack {
-                        Text(store.paths.baseURL.path)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Button("在 Finder 顯示") {
-                            ExternalAppBridge.revealInFinder(store.paths.baseURL)
-                        }
+                        Text(store.paths.baseURL.path).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                        Button("在 Finder 顯示") { ExternalAppBridge.revealInFinder(store.paths.baseURL) }
                     }
                 }
             }
@@ -72,8 +51,7 @@ struct SettingsView: View {
         .frame(width: 560, height: 380)
         .onChange(of: store.settings.quitBehavior) { _, _ in store.saveSettings() }
         .onChange(of: store.settings.autoScanHomebrew) { _, _ in
-            store.saveSettings()
-            Task { await store.refreshBinariesAndManifest() }
+            store.saveSettings(); Task { await store.refreshBinariesAndManifest() }
         }
         .onChange(of: store.settings.preferredTerminalBundleID) { _, _ in store.saveSettings() }
         .onChange(of: store.settings.preferredDBClientBundleID) { _, _ in store.saveSettings() }

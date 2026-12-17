@@ -16,6 +16,11 @@ let package = Package(
             resources: [
                 .copy("../../Resources/manifest.example.json")
             ]
+        ),
+        .testTarget(
+            name: "DBDockTests",
+            dependencies: ["DBDock"],
+            path: "Tests/DBDockTests"
         )
     ]
 )

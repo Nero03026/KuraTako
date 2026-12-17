@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APP_NAME="KuraTako"
-VERSION="0.1.0"
+VERSION="0.1.1"
 ARCH="$(uname -m)"
 APP_BUNDLE="${1:-dist/${APP_NAME}.app}"
 BG_PNG="Resources/dmg/dmg_background.png"

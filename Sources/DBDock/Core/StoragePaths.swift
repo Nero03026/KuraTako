@@ -23,38 +23,31 @@ struct StoragePaths: Sendable {
         InstanceDirectoryLayout(instanceRoot: instancesURL.appendingPathComponent(id.uuidString, isDirectory: true))
     }
 
+    static func isSafeVersionComponent(_ version: String) -> Bool {
+        !version.isEmpty && version != "." && version != ".." && !version.contains("/") && !version.contains("\\") && !version.contains("\0")
+    }
+
     func managedBinaryDirectory(engine: DatabaseEngineType, version: String) -> URL {
-        binURL
-            .appendingPathComponent(engine.rawValue, isDirectory: true)
-            .appendingPathComponent(version, isDirectory: true)
+        binURL.appendingPathComponent(engine.rawValue, isDirectory: true).appendingPathComponent(version, isDirectory: true)
+    }
+
+    func validatedManagedBinaryDirectory(engine: DatabaseEngineType, version: String) throws -> URL {
+        guard Self.isSafeVersionComponent(version) else { throw DownloadError.invalidVersion(version) }
+        let root = binURL.appendingPathComponent(engine.rawValue, isDirectory: true).standardizedFileURL
+        let target = root.appendingPathComponent(version, isDirectory: true).standardizedFileURL
+        guard target.path.hasPrefix(root.path + "/") else { throw DownloadError.invalidVersion(version) }
+        return target
     }
 
     func ensureBaseDirectoriesExist() throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: baseURL, withIntermediateDirectories: true)
-        try fm.createDirectory(at: binURL, withIntermediateDirectories: true)
-        try fm.createDirectory(at: cacheURL, withIntermediateDirectories: true)
-        try fm.createDirectory(at: instancesURL, withIntermediateDirectories: true)
+        for url in [baseURL, binURL, cacheURL, instancesURL] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
     }
 
     static func directorySizeBytes(at url: URL) -> Int64 {
-        let fm = FileManager.default
-        guard let enumerator = fm.enumerator(
-            at: url,
-            includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return 0
-        }
-
+        guard let e = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey], options: [.skipsHiddenFiles]) else { return 0 }
         var total: Int64 = 0
-        for case let fileURL as URL in enumerator {
-            guard let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
-                  values.isRegularFile == true,
-                  let size = values.fileSize else {
-                continue
-            }
-            total += Int64(size)
+        for case let f as URL in e {
+            if let v = try? f.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), v.isRegularFile == true, let s = v.fileSize { total += Int64(s) }
         }
         return total
     }

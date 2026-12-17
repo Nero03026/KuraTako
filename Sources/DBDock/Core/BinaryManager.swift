@@ -1,355 +1,138 @@
 import Foundation
 
 actor BinaryManager {
+    private struct CacheKey: Hashable { let path: String; let mtime: TimeInterval; let size: Int64 }
     private let paths: StoragePaths
+    private var versionCache: [CacheKey: String] = [:]
 
-    init(paths: StoragePaths) {
-        self.paths = paths
-    }
+    init(paths: StoragePaths) { self.paths = paths }
 
-    /// Scans both local Homebrew installations and DBDock-managed downloads in `bin/`.
-    func scanInstalledBinaries(includeHomebrew: Bool) -> [InstalledBinary] {
-        var found: [InstalledBinary] = []
-        found.append(contentsOf: scanManagedBinaries())
+    func scanAll(includeHomebrew: Bool) async -> (binaries: [InstalledBinary], runtimes: [InstalledRuntime]) {
+        var binaries = await scanManagedBinaries()
+        var runtimes: [InstalledRuntime] = []
         if includeHomebrew {
-            found.append(contentsOf: scanHomebrewBinaries())
+            let (b, r) = await scanHomebrewOpt()
+            binaries.append(contentsOf: b); runtimes = r
         }
-        return found.sorted { lhs, rhs in
-            if lhs.engine != rhs.engine {
-                return lhs.engine.displayName < rhs.engine.displayName
-            }
-            if lhs.semanticVersion != rhs.semanticVersion {
-                return lhs.semanticVersion > rhs.semanticVersion
-            }
-            return lhs.source.rawValue < rhs.source.rawValue
-        }
+        binaries.sort { $0.engine != $1.engine ? $0.engine.displayName < $1.engine.displayName : ($0.semanticVersion != $1.semanticVersion ? $0.semanticVersion > $1.semanticVersion : $0.source.rawValue < $1.source.rawValue) }
+        runtimes.sort { $0.runtime != $1.runtime ? $0.runtime.displayName < $1.runtime.displayName : ($0.semanticVersion != $1.semanticVersion ? $0.semanticVersion > $1.semanticVersion : $0.formulaName < $1.formulaName) }
+        return (binaries, runtimes)
     }
 
-    /// Loads remote manifest from configured URL, falling back to cached manifest or bundled example manifest.
     func loadManifest(from urlString: String) async -> RemoteManifest? {
-        let decoder = JSONDecoder()
-
-        if let url = URL(string: urlString), url.scheme == "https" || url.scheme == "http" {
-            do {
-                var request = URLRequest(url: url)
-                request.timeoutInterval = 8
-                let (data, response) = try await URLSession.shared.data(for: request)
-                if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
-                    let manifest = try decoder.decode(RemoteManifest.self, from: data)
-                    try? paths.ensureBaseDirectoriesExist()
-                    try? data.write(to: paths.cachedManifestURL, options: .atomic)
-                    return manifest
-                }
-            } catch {
-                // Fall back to cache or bundled manifest when offline or placeholder URL is unreachable.
+        let dec = JSONDecoder()
+        if let url = URL(string: urlString), (url.scheme == "https" || url.scheme == "http"), url.host?.lowercased() != "downloads.dbdock.dev" {
+            var req = URLRequest(url: url); req.timeoutInterval = 8
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+               let m = try? dec.decode(RemoteManifest.self, from: data) {
+                try? paths.ensureBaseDirectoriesExist(); try? data.write(to: paths.cachedManifestURL, options: .atomic)
+                return m
             }
         }
-
-        if let cachedData = try? Data(contentsOf: paths.cachedManifestURL),
-           let manifest = try? decoder.decode(RemoteManifest.self, from: cachedData) {
-            return manifest
-        }
-
-        if let bundledURL = Bundle.module.url(forResource: "manifest.example", withExtension: "json"),
-           let bundledData = try? Data(contentsOf: bundledURL),
-           let manifest = try? decoder.decode(RemoteManifest.self, from: bundledData) {
-            return manifest
-        }
-
+        if let d = try? Data(contentsOf: paths.cachedManifestURL), let m = try? dec.decode(RemoteManifest.self, from: d) { return m }
+        if let u = Bundle.module.url(forResource: "manifest.example", withExtension: "json"), let d = try? Data(contentsOf: u) { return try? dec.decode(RemoteManifest.self, from: d) }
         return nil
     }
 
     func removeManagedBinary(engine: DatabaseEngineType, version: String) throws {
-        let dir = paths.managedBinaryDirectory(engine: engine, version: version)
-        if FileManager.default.fileExists(atPath: dir.path) {
-            try FileManager.default.removeItem(at: dir)
-        }
+        let dir = try paths.validatedManagedBinaryDirectory(engine: engine, version: version)
+        if FileManager.default.fileExists(atPath: dir.path) { try FileManager.default.removeItem(at: dir) }
     }
 
-    /// Scans locally installed Homebrew PHP and Node.js runtimes and detects which version is linked as default.
-    func scanInstalledRuntimes() -> [InstalledRuntime] {
-        let fm = FileManager.default
-        let optRoots = ["/opt/homebrew/opt", "/usr/local/opt"]
-        let defaultPaths = resolvedDefaultRuntimePaths()
+    static func matchEngine(forFormula name: String) -> DatabaseEngineType? {
+        DatabaseEngineType.allCases.first { $0.homebrewFormulaPrefixes.contains { name == $0 || name.hasPrefix("\($0)@") } }
+    }
 
-        var results: [InstalledRuntime] = []
-        var seenResolvedPaths = Set<String>()
+    static func matchRuntime(forFormula name: String) -> DevRuntimeType? {
+        DevRuntimeType.allCases.first { name == $0.homebrewFormulaPrefix || name.hasPrefix("\($0.homebrewFormulaPrefix)@") }
+    }
 
-        for root in optRoots {
-            let rootURL = URL(fileURLWithPath: root, isDirectory: true)
-            guard let entries = try? fm.contentsOfDirectory(
-                at: rootURL,
-                includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles]
-            ) else {
-                continue
+    static func extractVersionFromFormula(_ formula: String) -> String? {
+        guard let at = formula.firstIndex(of: "@") else { return nil }
+        let s = formula[formula.index(after: at)...]; return s.isEmpty ? nil : String(s)
+    }
+
+    static func extractVersionFromCellarPath(_ path: String) -> String? {
+        guard let r = path.range(of: "/Cellar/") else { return nil }
+        let parts = path[r.upperBound...].split(separator: "/"); guard parts.count >= 2 else { return nil }
+        let keg = parts[1].split(separator: "_").first.map(String.init) ?? String(parts[1])
+        let nums = SemanticVersion.extractNumericComponents(from: keg)
+        return nums.count >= 2 ? nums.prefix(3).map(String.init).joined(separator: ".") : nil
+    }
+
+    static func extractVersion(fromOutput output: String, executablePath: String) -> String? {
+        var text = output
+        if text.hasPrefix(executablePath) { text = String(text.dropFirst(executablePath.count)) }
+        else if let sp = text.firstIndex(where: \.isWhitespace), text[..<sp].contains("/") { text = String(text[sp...]) }
+        return text.range(of: #"(?<![0-9.])\d+\.\d+(?:\.\d+)?(?![0-9.])"#, options: .regularExpression).map { String(text[$0]) }
+    }
+
+    private func scanManagedBinaries() async -> [InstalledBinary] {
+        var results: [InstalledBinary] = []
+        for engine in DatabaseEngineType.allCases {
+            let dir = paths.binURL.appendingPathComponent(engine.rawValue, isDirectory: true)
+            guard let dirs = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { continue }
+            for vDir in dirs {
+                guard let server = findExecutable(engine.serverBinaryCandidates, in: vDir) else { continue }
+                let ver = await resolveVersion(executablePath: server, resolvedRoot: vDir.path, fallback: vDir.lastPathComponent)
+                results.append(InstalledBinary(id: "\(engine.rawValue)-managedDownload-\(vDir.path)", engine: engine, version: ver, source: .managedDownload, rootDirectory: vDir.path, serverBinaryPath: server, clientBinaryPath: findExecutable(engine.clientBinaryCandidates, in: vDir), requiresRosetta: false))
             }
+        }
+        return results
+    }
 
+    private func scanHomebrewOpt() async -> ([InstalledBinary], [InstalledRuntime]) {
+        let fm = FileManager.default, defaults = resolvedDefaultRuntimePaths()
+        var bins: [InstalledBinary] = [], rts: [InstalledRuntime] = [], seen = Set<String>()
+        for root in ["/opt/homebrew/opt", "/usr/local/opt"] {
+            guard let entries = try? fm.contentsOfDirectory(at: URL(fileURLWithPath: root, isDirectory: true), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { continue }
             for entry in entries {
-                let formulaName = entry.lastPathComponent
-                guard let runtime = matchRuntime(forFormula: formulaName) else { continue }
-
-                let resolvedURL = entry.resolvingSymlinksInPath()
-                let dedupeKey = "\(runtime.rawValue):\(resolvedURL.path)"
-                guard !seenResolvedPaths.contains(dedupeKey) else { continue }
-
-                let binaryPath = resolvedURL.appendingPathComponent("bin/\(runtime.executableName)").path
-                guard fm.isExecutableFile(atPath: binaryPath) else { continue }
-
-                let actualFormulaName: String
-                if resolvedURL.path.contains("/Cellar/") {
-                    actualFormulaName = resolvedURL.deletingLastPathComponent().lastPathComponent
-                } else {
-                    actualFormulaName = formulaName
+                let name = entry.lastPathComponent
+                if let engine = Self.matchEngine(forFormula: name) {
+                    let res = entry.resolvingSymlinksInPath()
+                    guard seen.insert("db:\(engine.rawValue):\(res.path)").inserted,
+                          let server = findExecutable(engine.serverBinaryCandidates, in: res) else { continue }
+                    let actual = res.path.contains("/Cellar/") ? res.deletingLastPathComponent().lastPathComponent : name
+                    let ver = await resolveVersion(executablePath: server, resolvedRoot: res.path, fallback: Self.extractVersionFromFormula(actual) ?? res.lastPathComponent)
+                    bins.append(InstalledBinary(id: "\(engine.rawValue)-homebrew-\(res.path)", engine: engine, version: ver, source: .homebrew, rootDirectory: res.path, serverBinaryPath: server, clientBinaryPath: findExecutable(engine.clientBinaryCandidates, in: res), requiresRosetta: false, formulaName: actual))
+                } else if let rt = Self.matchRuntime(forFormula: name) {
+                    let res = entry.resolvingSymlinksInPath(), bin = res.appendingPathComponent("bin/\(rt.executableName)").path
+                    guard seen.insert("rt:\(rt.rawValue):\(res.path)").inserted, fm.isExecutableFile(atPath: bin) else { continue }
+                    let actual = res.path.contains("/Cellar/") ? res.deletingLastPathComponent().lastPathComponent : name
+                    let ver = await resolveVersion(executablePath: bin, resolvedRoot: res.path, fallback: Self.extractVersionFromFormula(actual) ?? res.lastPathComponent)
+                    rts.append(InstalledRuntime(id: "\(rt.rawValue)-\(res.path)", runtime: rt, version: ver, formulaName: actual, rootDirectory: res.path, binaryPath: bin, isDefault: defaults[rt]?.contains(bin) ?? false))
                 }
-
-                let detectedVersion = detectVersion(executablePath: binaryPath)
-                    ?? extractVersionFromFormula(actualFormulaName)
-                    ?? resolvedURL.lastPathComponent
-
-                let isDefault = defaultPaths[runtime]?.contains(binaryPath) ?? false
-                seenResolvedPaths.insert(dedupeKey)
-
-                results.append(
-                    InstalledRuntime(
-                        id: "\(runtime.rawValue)-\(resolvedURL.path)",
-                        runtime: runtime,
-                        version: detectedVersion,
-                        formulaName: actualFormulaName,
-                        rootDirectory: resolvedURL.path,
-                        binaryPath: binaryPath,
-                        isDefault: isDefault
-                    )
-                )
             }
         }
-
-        return results.sorted { lhs, rhs in
-            if lhs.runtime != rhs.runtime {
-                return lhs.runtime.displayName < rhs.runtime.displayName
-            }
-            if lhs.semanticVersion != rhs.semanticVersion {
-                return lhs.semanticVersion > rhs.semanticVersion
-            }
-            return lhs.formulaName < rhs.formulaName
-        }
+        return (bins, rts)
     }
 
-    private func matchRuntime(forFormula name: String) -> DevRuntimeType? {
-        for runtime in DevRuntimeType.allCases {
-            let prefix = runtime.homebrewFormulaPrefix
-            if name == prefix || name.hasPrefix("\(prefix)@") {
-                return runtime
-            }
+    private func resolveVersion(executablePath: String, resolvedRoot: String, fallback: String) async -> String {
+        if let v = Self.extractVersionFromCellarPath(resolvedRoot) { return v }
+        let key: CacheKey? = (try? FileManager.default.attributesOfItem(atPath: executablePath)).flatMap {
+            guard let m = $0[.modificationDate] as? Date, let s = $0[.size] as? NSNumber else { return nil }
+            return CacheKey(path: executablePath, mtime: m.timeIntervalSinceReferenceDate, size: s.int64Value)
         }
-        return nil
+        if let key, let cached = versionCache[key] { return cached }
+        if let res = try? await ProcessRunner.run(executable: executablePath, arguments: ["--version"]),
+           let v = Self.extractVersion(fromOutput: res.output, executablePath: executablePath) {
+            if let key { versionCache[key] = v }; return v
+        }
+        return fallback
     }
 
     private func resolvedDefaultRuntimePaths() -> [DevRuntimeType: Set<String>] {
-        let fm = FileManager.default
-        let binDirs = ["/opt/homebrew/bin", "/usr/local/bin"]
-        var map: [DevRuntimeType: Set<String>] = [:]
-
-        for runtime in DevRuntimeType.allCases {
-            var paths = Set<String>()
-            for dir in binDirs {
-                let candidate = URL(fileURLWithPath: "\(dir)/\(runtime.executableName)")
-                if fm.isExecutableFile(atPath: candidate.path) {
-                    paths.insert(candidate.resolvingSymlinksInPath().path)
-                }
+        Dictionary(uniqueKeysWithValues: DevRuntimeType.allCases.map { rt in
+            let paths = ["/opt/homebrew/bin", "/usr/local/bin"].compactMap { dir -> String? in
+                let u = URL(fileURLWithPath: "\(dir)/\(rt.executableName)")
+                return FileManager.default.isExecutableFile(atPath: u.path) ? u.resolvingSymlinksInPath().path : nil
             }
-            map[runtime] = paths
-        }
-        return map
+            return (rt, Set(paths))
+        })
     }
 
-    // MARK: - Managed Binaries (`~/Library/Application Support/DBDock/bin/<engine>/<version>/`)
-
-    private func scanManagedBinaries() -> [InstalledBinary] {
-        let fm = FileManager.default
-        var results: [InstalledBinary] = []
-
-        for engine in DatabaseEngineType.allCases {
-            let engineDir = paths.binURL.appendingPathComponent(engine.rawValue, isDirectory: true)
-            guard let versionDirs = try? fm.contentsOfDirectory(
-                at: engineDir,
-                includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            ) else {
-                continue
-            }
-
-            for versionDir in versionDirs {
-                let version = versionDir.lastPathComponent
-                if let binary = inspectDirectory(
-                    versionDir,
-                    engine: engine,
-                    source: .managedDownload,
-                    fallbackVersion: version
-                ) {
-                    results.append(binary)
-                }
-            }
-        }
-        return results
-    }
-
-    // MARK: - Homebrew Auto-Detection (`/opt/homebrew/opt` & `/usr/local/opt`)
-
-    private func scanHomebrewBinaries() -> [InstalledBinary] {
-        let fm = FileManager.default
-        let roots = ["/opt/homebrew/opt", "/usr/local/opt"]
-        var results: [InstalledBinary] = []
-        var seenResolvedPaths = Set<String>()
-
-        for root in roots {
-            let rootURL = URL(fileURLWithPath: root, isDirectory: true)
-            guard let entries = try? fm.contentsOfDirectory(
-                at: rootURL,
-                includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles]
-            ) else {
-                continue
-            }
-
-            for entry in entries {
-                let formulaName = entry.lastPathComponent
-                guard let engine = matchEngine(forFormula: formulaName) else { continue }
-
-                let resolvedURL = entry.resolvingSymlinksInPath()
-                let dedupeKey = "\(engine.rawValue):\(resolvedURL.path)"
-                guard !seenResolvedPaths.contains(dedupeKey) else { continue }
-
-                // Resolve the true Cellar keg name (e.g., `/opt/homebrew/Cellar/mysql/9.7.0` -> `mysql`)
-                // instead of `/opt/homebrew/opt/` alias symlinks like `mysql@9.7`.
-                let actualFormulaName: String
-                if resolvedURL.path.contains("/Cellar/") {
-                    actualFormulaName = resolvedURL.deletingLastPathComponent().lastPathComponent
-                } else {
-                    actualFormulaName = formulaName
-                }
-
-                if let binary = inspectDirectory(
-                    resolvedURL,
-                    engine: engine,
-                    source: .homebrew,
-                    fallbackVersion: extractVersionFromFormula(actualFormulaName) ?? resolvedURL.lastPathComponent,
-                    formulaName: actualFormulaName
-                ) {
-                    seenResolvedPaths.insert(dedupeKey)
-                    results.append(binary)
-                }
-            }
-        }
-
-        return results
-    }
-
-    private func matchEngine(forFormula name: String) -> DatabaseEngineType? {
-        for engine in DatabaseEngineType.allCases {
-            for prefix in engine.homebrewFormulaPrefixes {
-                if name == prefix || name.hasPrefix("\(prefix)@") {
-                    // Exclude libpq unless postgres server binary actually exists inside
-                    if prefix == "libpq" { continue }
-                    return engine
-                }
-            }
-        }
-        return nil
-    }
-
-    private func extractVersionFromFormula(_ formula: String) -> String? {
-        guard let atIndex = formula.firstIndex(of: "@") else { return nil }
-        return String(formula[formula.index(after: atIndex)...])
-    }
-
-    private func inspectDirectory(
-        _ rootDir: URL,
-        engine: DatabaseEngineType,
-        source: BinarySource,
-        fallbackVersion: String,
-        formulaName: String? = nil
-    ) -> InstalledBinary? {
-        let serverCandidates = serverBinaryCandidates(for: engine)
-        guard let serverPath = findExecutable(named: serverCandidates, inside: rootDir) else {
-            return nil
-        }
-
-        let clientPath = findExecutable(named: clientBinaryCandidates(for: engine), inside: rootDir)
-        let detectedVersion = detectVersion(executablePath: serverPath) ?? fallbackVersion
-
-        return InstalledBinary(
-            id: "\(engine.rawValue)-\(source.rawValue)-\(rootDir.path)",
-            engine: engine,
-            version: detectedVersion,
-            source: source,
-            rootDirectory: rootDir.path,
-            serverBinaryPath: serverPath,
-            clientBinaryPath: clientPath,
-            requiresRosetta: false,
-            formulaName: formulaName
-        )
-    }
-
-    private func serverBinaryCandidates(for engine: DatabaseEngineType) -> [String] {
-        switch engine {
-        case .mysql: ["bin/mysqld", "sbin/mysqld"]
-        case .mariadb: ["bin/mariadbd", "bin/mysqld"]
-        case .postgresql: ["bin/postgres"]
-        case .redis: ["bin/redis-server"]
-        case .valkey: ["bin/valkey-server"]
-        case .mongodb: ["bin/mongod"]
-        case .memcached: ["bin/memcached"]
-        }
-    }
-
-    private func clientBinaryCandidates(for engine: DatabaseEngineType) -> [String] {
-        switch engine {
-        case .mysql: ["bin/mysql"]
-        case .mariadb: ["bin/mariadb", "bin/mysql"]
-        case .postgresql: ["bin/psql"]
-        case .redis: ["bin/redis-cli"]
-        case .valkey: ["bin/valkey-cli", "bin/redis-cli"]
-        case .mongodb: ["bin/mongosh", "bin/mongo"]
-        case .memcached: []
-        }
-    }
-
-    private func findExecutable(named relativePaths: [String], inside rootDir: URL) -> String? {
-        let fm = FileManager.default
-        for rel in relativePaths {
-            let full = rootDir.appendingPathComponent(rel).path
-            if fm.isExecutableFile(atPath: full) {
-                return full
-            }
-        }
-        return nil
-    }
-
-    private func detectVersion(executablePath: String) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = ["--version"]
-
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch {
-            return nil
-        }
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        guard let output = String(data: data, encoding: .utf8) else { return nil }
-
-        // Extract first semantic version pattern like 8.4.3, 17.2, or v24.8.0
-        let pattern = #"(?<![0-9.])\d+\.\d+(?:\.\d+)?(?![0-9.])"#
-        guard let range = output.range(of: pattern, options: .regularExpression) else {
-            return nil
-        }
-        return String(output[range])
+    private func findExecutable(_ rels: [String], in root: URL) -> String? {
+        rels.map { root.appendingPathComponent($0).path }.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 }
