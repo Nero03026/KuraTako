@@ -1,0 +1,47 @@
+# macOS 系統檔案
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/
+Package.pins
+*.xcodeproj
+*.xcworkspace
+
+# Xcode
+DerivedData/
+xcuserdata/
+*.moved-aside
+*.pbxuser
+!default.pbxuser
+*.mode1v3
+!default.mode1v3
+*.mode2v3
+!default.mode2v3
+*.perspectivev3
+!default.perspectivev3
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# 打包與發行產物
+dist/
+build/
+*.app
+*.dmg
+*.pkg
+*.zip
+
+# 編輯器與環境暫存
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

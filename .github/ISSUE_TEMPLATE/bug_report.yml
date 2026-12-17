@@ -1,0 +1,94 @@
+name: 錯誤回報（Bug Report）
+description: 回報 KuraTako 的程式錯誤、啟動失敗或異常行為
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感謝你回報問題！請盡量填寫以下資訊，能幫助我們更快重現並修復問題。
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 問題描述
+      description: 請簡短清楚說明發生了什麼異常情況。
+      placeholder: 例如：啟動 MySQL 8.4 實例時顯示 Port 衝突，但該 Port 並未被佔用。
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 重現步驟
+      description: 請列出可以穩定重現這個問題的操作步驟。
+      value: |
+        1. 開啟 KuraTako 並點擊「...」
+        2. 建立／啟動「...」實例
+        3. 觀察到錯誤發生
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 預期行為
+      description: 正常情況下應該要發生什麼事？
+    validations:
+      required: true
+
+  - type: dropdown
+    id: engine
+    attributes:
+      label: 受影響的資料庫引擎
+      options:
+        - 無特定引擎（App 本體／UI）
+        - MySQL
+        - MariaDB
+        - PostgreSQL
+        - Redis
+        - Valkey
+        - MongoDB
+        - Memcached
+    validations:
+      required: true
+
+  - type: input
+    id: engine_version
+    attributes:
+      label: 資料庫版本與來源
+      description: 請填寫引擎版本與執行檔來源（本機 Homebrew 或版本中心下載）。
+      placeholder: 例如：PostgreSQL 17.2（Homebrew /opt/homebrew/opt/postgresql@17）
+
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Mac 晶片架構
+      options:
+        - Apple Silicon (M1 / M2 / M3 / M4)
+        - Intel (x86_64)
+    validations:
+      required: true
+
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS 版本
+      placeholder: 例如：macOS 15.2 (Sequoia)
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: KuraTako 版本或 Commit Hash
+      placeholder: 例如：v0.1.0 或 main (abc1234)
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相關日誌或螢幕截圖
+      description: 請貼上實例的即時日誌（`logs/service.log`）或任何錯誤訊息（請先移除敏感資訊）。
+      render: text

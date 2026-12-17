@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 專案規格說明書（SPEC.md）
+    url: https://github.com/Nero03026/KuraTako/blob/main/SPEC.md
+    about: 查閱 KuraTako 的系統架構、支援引擎清單與開發藍圖
+  - name: 安全性漏洞私密通報
+    url: https://github.com/Nero03026/KuraTako/security/advisories/new
+    about: 若發現安全性問題，請透過私密管道回報，勿公開張貼於 Issue

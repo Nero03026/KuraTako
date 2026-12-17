@@ -1,0 +1,281 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-17T00:00:00Z",
+  "engines": {
+    "mysql": [
+      {
+        "version": "9.1.0",
+        "major": "9.1",
+        "lts": false,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/mysql-9.1.0-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 74500000,
+        "binaries": {
+          "server": "bin/mysqld",
+          "client": "bin/mysql",
+          "admin": "bin/mysqladmin",
+          "dump": "bin/mysqldump"
+        }
+      },
+      {
+        "version": "8.4.3",
+        "major": "8.4",
+        "lts": true,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/mysql-8.4.3-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 71200000,
+        "binaries": {
+          "server": "bin/mysqld",
+          "client": "bin/mysql",
+          "admin": "bin/mysqladmin",
+          "dump": "bin/mysqldump"
+        }
+      },
+      {
+        "version": "8.0.40",
+        "major": "8.0",
+        "lts": true,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/mysql-8.0.40-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 69800000,
+        "binaries": {
+          "server": "bin/mysqld",
+          "client": "bin/mysql",
+          "admin": "bin/mysqladmin",
+          "dump": "bin/mysqldump"
+        }
+      },
+      {
+        "version": "5.7.44",
+        "major": "5.7",
+        "lts": false,
+        "arch": "x86_64",
+        "requiresRosetta": true,
+        "url": "https://downloads.dbdock.dev/bins/mysql-5.7.44-darwin-x86_64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 58400000,
+        "binaries": {
+          "server": "bin/mysqld",
+          "client": "bin/mysql",
+          "admin": "bin/mysqladmin",
+          "dump": "bin/mysqldump"
+        }
+      }
+    ],
+    "mariadb": [
+      {
+        "version": "11.4.4",
+        "major": "11.4",
+        "lts": true,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/mariadb-11.4.4-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 64200000,
+        "binaries": {
+          "server": "bin/mariadbd",
+          "client": "bin/mariadb",
+          "init": "bin/mariadb-install-db",
+          "admin": "bin/mariadb-admin"
+        }
+      },
+      {
+        "version": "10.11.10",
+        "major": "10.11",
+        "lts": true,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/mariadb-10.11.10-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 61900000,
+        "binaries": {
+          "server": "bin/mysqld",
+          "client": "bin/mysql",
+          "init": "bin/mysql_install_db",
+          "admin": "bin/mysqladmin"
+        }
+      }
+    ],
+    "postgresql": [
+      {
+        "version": "17.2",
+        "major": "17",
+        "lts": true,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/postgresql-17.2-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 34500000,
+        "binaries": {
+          "server": "bin/postgres",
+          "ctl": "bin/pg_ctl",
+          "init": "bin/initdb",
+          "client": "bin/psql",
+          "ready": "bin/pg_isready"
+        }
+      },
+      {
+        "version": "16.6",
+        "major": "16",
+        "lts": true,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/postgresql-16.6-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 33200000,
+        "binaries": {
+          "server": "bin/postgres",
+          "ctl": "bin/pg_ctl",
+          "init": "bin/initdb",
+          "client": "bin/psql",
+          "ready": "bin/pg_isready"
+        }
+      },
+      {
+        "version": "15.10",
+        "major": "15",
+        "lts": false,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/postgresql-15.10-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 31800000,
+        "binaries": {
+          "server": "bin/postgres",
+          "ctl": "bin/pg_ctl",
+          "init": "bin/initdb",
+          "client": "bin/psql",
+          "ready": "bin/pg_isready"
+        }
+      },
+      {
+        "version": "14.15",
+        "major": "14",
+        "lts": false,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/postgresql-14.15-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 30400000,
+        "binaries": {
+          "server": "bin/postgres",
+          "ctl": "bin/pg_ctl",
+          "init": "bin/initdb",
+          "client": "bin/psql",
+          "ready": "bin/pg_isready"
+        }
+      }
+    ],
+    "redis": [
+      {
+        "version": "7.4.1",
+        "major": "7.4",
+        "lts": true,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/redis-7.4.1-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 5200000,
+        "binaries": {
+          "server": "bin/redis-server",
+          "client": "bin/redis-cli"
+        }
+      },
+      {
+        "version": "6.2.16",
+        "major": "6.2",
+        "lts": false,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/redis-6.2.16-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 4800000,
+        "binaries": {
+          "server": "bin/redis-server",
+          "client": "bin/redis-cli"
+        }
+      }
+    ],
+    "valkey": [
+      {
+        "version": "8.0.1",
+        "major": "8.0",
+        "lts": true,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/valkey-8.0.1-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 5400000,
+        "binaries": {
+          "server": "bin/valkey-server",
+          "client": "bin/valkey-cli"
+        }
+      }
+    ],
+    "mongodb": [
+      {
+        "version": "8.0.4",
+        "major": "8.0",
+        "lts": true,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/mongodb-8.0.4-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 89000000,
+        "binaries": {
+          "server": "bin/mongod",
+          "client": "bin/mongosh"
+        }
+      },
+      {
+        "version": "7.0.15",
+        "major": "7.0",
+        "lts": true,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/mongodb-7.0.15-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 84500000,
+        "binaries": {
+          "server": "bin/mongod",
+          "client": "bin/mongosh"
+        }
+      },
+      {
+        "version": "6.0.19",
+        "major": "6.0",
+        "lts": false,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/mongodb-6.0.19-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 79800000,
+        "binaries": {
+          "server": "bin/mongod",
+          "client": "bin/mongosh"
+        }
+      }
+    ],
+    "memcached": [
+      {
+        "version": "1.6.32",
+        "major": "1.6",
+        "lts": true,
+        "arch": "arm64",
+        "requiresRosetta": false,
+        "url": "https://downloads.dbdock.dev/bins/memcached-1.6.32-darwin-arm64.tar.gz",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sizeBytes": 1200000,
+        "binaries": {
+          "server": "bin/memcached"
+        }
+      }
+    ]
+  }
+}
