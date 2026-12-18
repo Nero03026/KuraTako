@@ -3,8 +3,8 @@ set -euo pipefail
 
 APP_NAME="KuraTako"
 PRODUCT_NAME="DBDock"
-VERSION="0.1.1"
-BUILD_NUMBER="2"
+VERSION="0.2.0"
+BUILD_NUMBER="3"
 BUNDLE_ID="dev.kuratako.app"
 BUILD_DIR=".build/release"
 APP_BUNDLE="dist/${APP_NAME}.app"

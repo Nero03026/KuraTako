@@ -10,6 +10,7 @@ struct VersionManagerView: View {
     @State private var onlyLTS = false
     @State private var showBrewLogs = false
     @State private var showRemoteManifest = false
+    @State private var pendingUpgrade: PendingUpgrade?
 
     private var hasCustomManifest: Bool {
         let t = store.settings.manifestURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -22,13 +23,15 @@ struct VersionManagerView: View {
             List(selection: $selection) {
                 Section("資料庫引擎") {
                     ForEach(DatabaseEngineType.allCases) { e in
-                        sidebarItem(e.displayName, e.category, e.sfSymbol, e.accentColor, store.installedBinaries.filter { $0.engine == e }.count)
+                        sidebarItem(e.displayName, e.category, e.sfSymbol, e.accentColor, store.installedBinaries.filter { $0.engine == e }.count,
+                                    updates: store.installedBinaries.filter { $0.engine == e && store.outdatedInfo(forFormula: $0.formulaName) != nil }.count)
                             .tag(VersionManagerSelection.database(e))
                     }
                 }
                 Section("開發執行環境") {
                     ForEach(DevRuntimeType.allCases) { r in
-                        sidebarItem(r.displayName, r.category, r.sfSymbol, r.accentColor, store.installedRuntimes.filter { $0.runtime == r }.count)
+                        sidebarItem(r.displayName, r.category, r.sfSymbol, r.accentColor, store.installedRuntimes.filter { $0.runtime == r }.count,
+                                    updates: store.installedRuntimes.filter { $0.runtime == r && store.outdatedInfo(forFormula: $0.formulaName) != nil }.count)
                             .tag(VersionManagerSelection.runtime(r))
                     }
                 }
@@ -47,13 +50,29 @@ struct VersionManagerView: View {
                 }
             }
         }
+        .alert(pendingUpgrade?.title ?? "", isPresented: Binding(get: { pendingUpgrade != nil }, set: { if !$0 { pendingUpgrade = nil } }), presenting: pendingUpgrade) { pending in
+            Button(pending.confirmTitle) {
+                Task {
+                    switch pending.target {
+                    case .binary(let b): await store.upgradeHomebrewBinary(b)
+                    case .runtime(let r): await store.upgradeRuntime(r)
+                    }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { pending in
+            Text(pending.message)
+        }
     }
 
-    private func sidebarItem(_ title: String, _ subtitle: String, _ icon: String, _ color: Color, _ count: Int) -> some View {
+    private func sidebarItem(_ title: String, _ subtitle: String, _ icon: String, _ color: Color, _ count: Int, updates: Int) -> some View {
         HStack {
             Image(systemName: icon).foregroundStyle(color).frame(width: 20)
             VStack(alignment: .leading) { Text(title).font(.headline); Text(subtitle).font(.caption2).foregroundStyle(.secondary) }
             Spacer()
+            if updates > 0 {
+                Image(systemName: "arrow.up.circle.fill").foregroundStyle(.orange).help("\(updates) 個版本可以更新")
+            }
             if count > 0 { CapsuleBadge(text: "\(count)", monospaced: true, useQuaternary: true) }
         }
     }
@@ -67,10 +86,20 @@ struct VersionManagerView: View {
             VStack(alignment: .leading, spacing: 2) { Text(title).font(.title3.bold()); Text(sub).font(.caption).foregroundStyle(.secondary) }
             Spacer()
             Toggle("僅顯示 LTS", isOn: $onlyLTS).toggleStyle(.checkbox)
+            Button { Task { await store.checkForUpdates() } } label: {
+                if store.isCheckingUpdates { ProgressView().controlSize(.small) } else { Label("檢查更新", systemImage: "arrow.down.circle") }
+            }
+            .disabled(!store.isHomebrewAvailable || store.isCheckingUpdates || store.activeHomebrewFormula != nil)
+            .help(lastCheckDescription)
             Button { Task { await store.refreshBinariesAndManifest() } } label: { Label("重新掃描", systemImage: "arrow.clockwise") }
                 .disabled(store.isScanningBinaries || store.activeHomebrewFormula != nil)
         }
         .padding()
+    }
+
+    private var lastCheckDescription: String {
+        guard let date = store.lastUpdateCheck else { return "向 Homebrew 取得最新套件清單並檢查可更新的版本" }
+        return "上次檢查：\(date.formatted(date: .abbreviated, time: .shortened))"
     }
 
     private var homebrewMissingBanner: some View {
@@ -190,9 +219,19 @@ struct VersionManagerView: View {
 
     private func installedBinaryRow(_ binary: InstalledBinary) -> some View {
         let refs = store.instanceReferenceCount(for: binary)
-        let busy = binary.source == .homebrew && binary.formulaName != nil && store.activeHomebrewFormula == binary.formulaName ? "移除中…" : nil
-        return installedRow(version: binary.version, subtitle: binary.serverBinaryPath, badges: [(binary.source.badgeTitle, .blue, false)], formula: binary.formulaName, busyText: busy) {
+        let busy = binary.source == .homebrew && binary.formulaName != nil && store.activeHomebrewFormula == binary.formulaName ? "\(store.activeHomebrewAction ?? "處理")中…" : nil
+        let update = store.outdatedInfo(forFormula: binary.formulaName)
+        var badges: [(String, Color, Bool)] = [(binary.source.badgeTitle, .blue, false)]
+        if let update { badges.append(("可更新 → \(update.displayCurrentVersion)", .orange, true)) }
+        return installedRow(version: binary.version, subtitle: binary.serverBinaryPath, badges: badges, formula: binary.formulaName, busyText: busy) {
             if refs > 0 { Text("使用中 (\(refs))").font(.caption).foregroundStyle(.secondary) }
+            if update != nil, let decision = store.updateDecision(for: binary) {
+                updateButton(decision: decision) {
+                    let running = store.runningInstances(using: binary)
+                    if running.isEmpty { Task { await store.upgradeHomebrewBinary(binary) } }
+                    else { pendingUpgrade = PendingUpgrade(target: .binary(binary), latest: update?.displayCurrentVersion ?? "", running: running.map(\.name)) }
+                }
+            }
             if binary.source == .managedDownload {
                 Button("移除", role: .destructive) { Task { await store.removeManagedBinary(binary) } }.disabled(refs > 0)
             } else if binary.source == .homebrew, binary.formulaName != nil {
@@ -206,11 +245,23 @@ struct VersionManagerView: View {
     private func installedRuntimeRow(_ item: InstalledRuntime) -> some View {
         var badges: [(String, Color, Bool)] = [("Homebrew", .blue, false)]
         if item.isDefault { badges.insert(("目前預設", .green, true), at: 0) }
+        let update = store.outdatedInfo(forFormula: item.formulaName)
+        if let update { badges.append(("可更新 → \(update.displayCurrentVersion)", .orange, true)) }
         let busy = store.activeHomebrewFormula == item.formulaName ? "\(store.activeHomebrewAction ?? "處理")中…" : nil
         return installedRow(version: item.version, subtitle: item.binaryPath, badges: badges, formula: item.formulaName, busyText: busy) {
             HStack(spacing: 8) {
                 Button { ExternalAppBridge.copyToClipboard(item.binaryPath); store.bannerMessage = "已複製執行檔路徑：\(item.binaryPath)" } label: { Image(systemName: "doc.on.doc") }
                     .buttonStyle(.borderless).help("複製執行檔路徑")
+                if update != nil, let decision = store.updateDecision(for: item) {
+                    updateButton(decision: decision) {
+                        let latest = update?.displayCurrentVersion ?? ""
+                        if UpdatePolicy.runtimeChangesSeries(item.runtime, installed: item.version, latest: latest) {
+                            pendingUpgrade = PendingUpgrade(target: .runtime(item), latest: latest, running: [])
+                        } else {
+                            Task { await store.upgradeRuntime(item) }
+                        }
+                    }
+                }
                 if !item.isDefault {
                     Button("設為預設") { Task { await store.setDefaultRuntime(item) } }.buttonStyle(.bordered)
                         .disabled(store.activeHomebrewFormula != nil || !store.isHomebrewAvailable)
@@ -220,6 +271,13 @@ struct VersionManagerView: View {
                     .disabled(store.activeHomebrewFormula != nil || !store.isHomebrewAvailable).help("透過 Homebrew 移除此套件")
             }
         }
+    }
+
+    private func updateButton(decision: UpdateDecision, action: @escaping () -> Void) -> some View {
+        Button("更新", action: action)
+            .buttonStyle(.borderedProminent).tint(.orange)
+            .disabled(!decision.isAllowed || store.activeHomebrewFormula != nil || !store.isHomebrewAvailable)
+            .help(decision.explanation ?? "透過 brew upgrade 更新到最新修補版本")
     }
 
     private func remoteEntryRow(engine: DatabaseEngineType, entry: RemoteBinaryEntry) -> some View {
@@ -241,6 +299,38 @@ struct VersionManagerView: View {
             else { Button("下載") { Task { await store.downloadRemoteBinary(engine: engine, entry: entry) } }.buttonStyle(.bordered) }
         }
         .padding(.vertical, 3)
+    }
+}
+
+private struct PendingUpgrade: Identifiable {
+    enum Target { case binary(InstalledBinary), runtime(InstalledRuntime) }
+    let target: Target
+    let latest: String
+    let running: [String]
+
+    var id: String {
+        switch target { case .binary(let b): b.id; case .runtime(let r): r.id }
+    }
+
+    var title: String {
+        switch target {
+        case .binary(let b): "更新 \(b.engine.displayName) \(b.version) → \(latest)？"
+        case .runtime(let r): "將 \(r.runtime.displayName) 從 \(r.version) 升級到 \(latest)？"
+        }
+    }
+
+    var confirmTitle: String {
+        if case .binary = target { return "停止並更新" }
+        return "仍要升級"
+    }
+
+    var message: String {
+        switch target {
+        case .binary:
+            return "以下 \(running.count) 個實例正在執行，更新前會先停止，完成後自動重新啟動：\n\(running.joined(separator: "、"))"
+        case .runtime(let r):
+            return "這是主版本升級，可能與依賴 \(r.version) 的專案不相容。若需要保留舊版，請改從下方「Homebrew 一鍵安裝」安裝指定版本（例如 \(r.runtime.homebrewFormulaPrefix)@\(SemanticVersion(r.version).major)）。"
+        }
     }
 }
 

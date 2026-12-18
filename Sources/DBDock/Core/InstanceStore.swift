@@ -18,6 +18,10 @@ final class InstanceStore {
     var activeHomebrewFormula: String?
     var activeHomebrewAction: String?
     var homebrewOutputLines: [String] = []
+    /// Outdated Homebrew formulae keyed by short formula name (the name used under opt/).
+    var outdatedFormulae: [String: HomebrewOutdatedFormula] = [:]
+    var isCheckingUpdates = false
+    var lastUpdateCheck: Date?
     var selectedInstanceID: UUID?
     var isScanningBinaries = false
     var bannerMessage: String?
@@ -52,10 +56,12 @@ final class InstanceStore {
     func cliCommand(for instance: DatabaseInstance) -> String { EngineRegistry.engine(for: instance.engine).cliCommand(instance: instance) }
     func nextSuggestedPort(for engine: DatabaseEngineType) -> Int { PortScanner.nextAvailablePort(startingFrom: engine.defaultPort, excluding: Set(instances.map(\.port))) }
 
-    func instanceReferenceCount(for binary: InstalledBinary) -> Int {
+    func instanceReferenceCount(for binary: InstalledBinary) -> Int { instances(using: binary).count }
+
+    func instances(using binary: InstalledBinary) -> [DatabaseInstance] {
         instances.filter {
             $0.engine == binary.engine && ($0.serverBinaryPath == binary.serverBinaryPath || $0.binaryRootPath == binary.rootDirectory || ($0.binarySource == binary.source && $0.version == binary.version))
-        }.count
+        }
     }
 
     // MARK: - Instance CRUD
@@ -170,6 +176,103 @@ final class InstanceStore {
         async let manifest = binaryManager.loadManifest(from: settings.manifestURL)
         (installedBinaries, installedRuntimes) = await scan
         remoteManifest = await manifest
+        if isHomebrewAvailable && settings.autoScanHomebrew { await loadOutdatedFormulae() }
+    }
+
+    // MARK: - Updates
+
+    /// Updates available for a formula, or nil if it is current (or not from Homebrew).
+    func outdatedInfo(forFormula formula: String?) -> HomebrewOutdatedFormula? {
+        formula.flatMap { outdatedFormulae[$0] }
+    }
+
+    var availableUpdateCount: Int {
+        let names = Set(installedBinaries.compactMap(\.formulaName) + installedRuntimes.map(\.formulaName))
+        return names.filter { outdatedFormulae[$0] != nil }.count
+    }
+
+    func updateDecision(for binary: InstalledBinary) -> UpdateDecision? {
+        guard binary.source == .homebrew, let info = outdatedInfo(forFormula: binary.formulaName) else { return nil }
+        return UpdatePolicy.evaluate(engine: binary.engine, installed: binary.version, latest: info.currentVersion, pinned: info.pinned, instancesUsing: instanceReferenceCount(for: binary))
+    }
+
+    func updateDecision(for runtime: InstalledRuntime) -> UpdateDecision? {
+        outdatedInfo(forFormula: runtime.formulaName).map { UpdatePolicy.evaluateRuntime(pinned: $0.pinned) }
+    }
+
+    /// Running instances that an upgrade of this binary would stop and restart.
+    func runningInstances(using binary: InstalledBinary) -> [DatabaseInstance] {
+        instances(using: binary).filter { runtimeState(for: $0.id).isActive }
+    }
+
+    /// "檢查更新": optionally refreshes Homebrew's index (network) and then recomputes outdated formulae.
+    func checkForUpdates(fetchLatest: Bool = true) async {
+        guard isHomebrewAvailable else { bannerMessage = HomebrewError.brewNotInstalled.localizedDescription; return }
+        guard !isCheckingUpdates else { return }
+        if fetchLatest {
+            let fetched = await runHomebrewTask("Homebrew", "取得最新套件清單", refreshAfter: false, nil) { try await self.homebrewManager.refreshIndex(onOutput: $0) }
+            guard fetched else { return }
+        }
+        await loadOutdatedFormulae(reportErrors: true)
+        let count = availableUpdateCount
+        bannerMessage = count == 0 ? "所有透過 Homebrew 安裝的資料庫與開發環境都已是最新版本。" : "有 \(count) 個套件可以更新。"
+    }
+
+    func upgradeHomebrewBinary(_ binary: InstalledBinary) async {
+        guard binary.source == .homebrew, let formula = binary.formulaName, let info = outdatedInfo(forFormula: formula),
+              let decision = updateDecision(for: binary) else { return }
+        guard decision.isAllowed else { bannerMessage = decision.explanation; return }
+        await performUpgrade(formula: formula, label: "\(binary.engine.displayName) \(binary.version) → \(info.displayCurrentVersion)", affected: instances(using: binary), engine: binary.engine)
+    }
+
+    func upgradeRuntime(_ runtime: InstalledRuntime) async {
+        guard let info = outdatedInfo(forFormula: runtime.formulaName), let decision = updateDecision(for: runtime) else { return }
+        guard decision.isAllowed else { bannerMessage = decision.explanation; return }
+        await performUpgrade(formula: runtime.formulaName, label: "\(runtime.runtime.displayName) \(runtime.version) → \(info.displayCurrentVersion)", affected: [], engine: nil)
+    }
+
+    /// Stops affected instances, runs `brew upgrade`, re-points instances at the new keg
+    /// (brew removes the old Cellar version they referenced) and restarts what was running.
+    private func performUpgrade(formula: String, label: String, affected: [DatabaseInstance], engine: DatabaseEngineType?) async {
+        guard activeHomebrewFormula == nil else { bannerMessage = "目前已有 Homebrew 任務執行中，請稍候完成。"; return }
+        let wasRunning = affected.filter { runtimeState(for: $0.id).isActive }
+        for inst in wasRunning { await stopInstance(inst) }
+
+        let upgraded = await runHomebrewTask(formula, "更新", "已更新 \(label)") { try await self.homebrewManager.upgrade(formula: formula, onOutput: $0) }
+
+        var unresolved: [String] = []
+        if upgraded, let engine {
+            if let fresh = installedBinaries.first(where: { $0.source == .homebrew && $0.formulaName == formula && $0.engine == engine }) {
+                for inst in affected {
+                    guard var current = instances.first(where: { $0.id == inst.id }) else { continue }
+                    current.version = fresh.version; current.binaryRootPath = fresh.rootDirectory
+                    current.serverBinaryPath = fresh.serverBinaryPath; current.clientBinaryPath = fresh.clientBinaryPath
+                    updateInstance(current)
+                }
+            } else {
+                unresolved = affected.map(\.name)
+            }
+        }
+        if upgraded { outdatedFormulae.removeValue(forKey: formula) }
+
+        // Restart even when the upgrade failed: the old binaries are still in place then.
+        for inst in wasRunning {
+            if let latest = instances.first(where: { $0.id == inst.id }) { await startInstance(latest) }
+        }
+        if !unresolved.isEmpty {
+            bannerMessage = "已更新 \(formula)，但找不到新版本的執行檔，請檢查這些實例的設定：\(unresolved.joined(separator: "、"))"
+        }
+    }
+
+    private func loadOutdatedFormulae(reportErrors: Bool = false) async {
+        isCheckingUpdates = true; defer { isCheckingUpdates = false }
+        do {
+            let list = try await homebrewManager.outdated()
+            outdatedFormulae = Dictionary(list.map { ($0.shortName, $0) }, uniquingKeysWith: { a, _ in a })
+            lastUpdateCheck = Date()
+        } catch {
+            if reportErrors { bannerMessage = error.localizedDescription }
+        }
     }
 
     func isHomebrewFormulaInstalled(_ spec: HomebrewFormulaSpec) -> Bool {
@@ -223,8 +326,9 @@ final class InstanceStore {
 
     // MARK: - Internal
 
-    private func runHomebrewTask(_ formula: String, _ action: String, enableAutoScan: Bool = false, _ success: String, op: (@escaping @Sendable (String) -> Void) async throws -> Void) async {
-        guard activeHomebrewFormula == nil else { bannerMessage = "目前已有 Homebrew 任務執行中，請稍候完成。"; return }
+    @discardableResult
+    private func runHomebrewTask(_ formula: String, _ action: String, enableAutoScan: Bool = false, refreshAfter: Bool = true, _ success: String?, op: (@escaping @Sendable (String) -> Void) async throws -> Void) async -> Bool {
+        guard activeHomebrewFormula == nil else { bannerMessage = "目前已有 Homebrew 任務執行中，請稍候完成。"; return false }
         activeHomebrewFormula = formula; activeHomebrewAction = action; homebrewOutputLines = []; bannerMessage = nil
         do {
             try await op { [weak self] line in Task { @MainActor in
@@ -234,8 +338,10 @@ final class InstanceStore {
             } }
             activeHomebrewFormula = nil; activeHomebrewAction = nil
             if enableAutoScan && !settings.autoScanHomebrew { settings.autoScanHomebrew = true; saveSettings() }
-            await refreshBinariesAndManifest(); bannerMessage = success
-        } catch { activeHomebrewFormula = nil; activeHomebrewAction = nil; bannerMessage = error.localizedDescription }
+            if refreshAfter { await refreshBinariesAndManifest() }
+            if let success { bannerMessage = success }
+            return true
+        } catch { activeHomebrewFormula = nil; activeHomebrewAction = nil; bannerMessage = error.localizedDescription; return false }
     }
 
     private func appendLogLines(for id: UUID, lines: [String]) {

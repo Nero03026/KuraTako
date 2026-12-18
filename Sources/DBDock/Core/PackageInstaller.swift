@@ -59,9 +59,11 @@ actor DownloadManager {
 enum HomebrewError: LocalizedError, Sendable {
     case brewNotInstalled
     case commandFailed(action: String, formula: String, exitCode: Int32, detail: String)
+    case invalidOutdatedOutput
     var errorDescription: String? {
         switch self {
         case .brewNotInstalled: "本機尚未安裝 Homebrew。請先於終端機安裝 Homebrew 後再點擊「重新掃描」。"
+        case .invalidOutdatedOutput: "無法解析 Homebrew 的更新檢查結果，請稍後再試或於終端機執行 brew outdated 確認。"
         case .commandFailed(let a, let f, let c, let d): d.isEmpty ? "Homebrew \(a) \(f) 失敗（exit code \(c)）。" : "Homebrew \(a) \(f) 失敗：\(d)"
         }
     }
@@ -102,9 +104,33 @@ actor HomebrewManager {
         onOutput("==> 已移除 \(formulaName)")
     }
 
+    /// `brew update`: refreshes the formula index so `outdated` sees the newest releases (network access).
+    func refreshIndex(onOutput: @escaping @Sendable (String) -> Void) async throws {
+        guard let brew = Self.brewExecutablePath else { throw HomebrewError.brewNotInstalled }
+        onOutput("==> 正在取得 Homebrew 最新套件清單（brew update）...")
+        try await runBrew(brew, ["update"], "更新套件清單", "Homebrew", onOutput)
+    }
+
+    /// Outdated formulae according to the local index (no network access; call `refreshIndex` first for fresh data).
+    func outdated() async throws -> [HomebrewOutdatedFormula] {
+        guard let brew = Self.brewExecutablePath else { throw HomebrewError.brewNotInstalled }
+        let (code, output) = try await ProcessRunner.run(executable: brew, arguments: ["outdated", "--json=v2", "--formula"], environment: Self.brewEnvironment)
+        // `brew outdated` exits 1 when something is outdated, so the exit code is not an error signal here.
+        _ = code
+        return try HomebrewOutdatedFormula.parse(brewOutput: output)
+    }
+
+    func upgrade(formula: String, onOutput: @escaping @Sendable (String) -> Void) async throws {
+        guard let brew = Self.brewExecutablePath else { throw HomebrewError.brewNotInstalled }
+        onOutput("==> 正在透過 Homebrew 更新 \(formula)...")
+        try await runBrew(brew, ["upgrade", formula], "更新", formula, onOutput)
+        onOutput("==> 已更新 \(formula)")
+    }
+
+    private static let brewEnvironment = ["HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ENV_HINTS": "1", "HOMEBREW_NO_COLOR": "1", "NO_COLOR": "1"]
+
     private func runBrew(_ brew: String, _ args: [String], _ action: String, _ formula: String, _ onOutput: @escaping @Sendable (String) -> Void) async throws {
-        let env = ["HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ENV_HINTS": "1", "HOMEBREW_NO_COLOR": "1", "NO_COLOR": "1"]
-        let (code, recent) = try await ProcessRunner.stream(executable: brew, arguments: args, environment: env, onLine: onOutput)
+        let (code, recent) = try await ProcessRunner.stream(executable: brew, arguments: args, environment: Self.brewEnvironment, onLine: onOutput)
         guard code == 0 else {
             throw HomebrewError.commandFailed(action: action, formula: formula, exitCode: code, detail: recent.last(where: { $0.localizedCaseInsensitiveContains("error") }) ?? recent.last ?? "")
         }
