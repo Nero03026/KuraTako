@@ -40,6 +40,29 @@ struct HomebrewOutdatedFormula: Decodable, Hashable, Sendable {
     }
 }
 
+// MARK: - Homebrew Formula Info
+
+enum HomebrewFormulaInfo {
+    /// Parses `brew info --json=v2 --formula …` into stable versions keyed by both short and full formula name.
+    static func parseStableVersions(brewOutput output: String) -> [String: String] {
+        struct Root: Decodable { let formulae: [Entry] }
+        struct Entry: Decodable {
+            struct Versions: Decodable { let stable: String? }
+            let name: String, fullName: String?, versions: Versions
+            enum CodingKeys: String, CodingKey { case name, versions; case fullName = "full_name" }
+        }
+        guard let start = output.firstIndex(of: "{"), let end = output.lastIndex(of: "}"), start < end,
+              let root = try? JSONDecoder().decode(Root.self, from: Data(output[start...end].utf8)) else { return [:] }
+        var result: [String: String] = [:]
+        for f in root.formulae {
+            guard let stable = f.versions.stable, !stable.isEmpty else { continue }
+            result[f.name] = stable
+            if let full = f.fullName { result[full] = stable }
+        }
+        return result
+    }
+}
+
 // MARK: - Update Policy
 
 enum UpdateDecision: Equatable, Sendable {

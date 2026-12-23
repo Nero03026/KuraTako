@@ -178,7 +178,7 @@ struct VersionManagerView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
-                                Text(spec.displayVersion).font(.headline.monospacedDigit())
+                                Text(spec.displayTitle(latestStable: store.latestFormulaVersions[spec.formula])).font(.headline.monospacedDigit())
                                 if spec.lts { CapsuleBadge(text: "LTS", color: .green, bold: true) }
                                 CapsuleBadge(text: spec.formula, monospaced: true, useQuaternary: true)
                             }
