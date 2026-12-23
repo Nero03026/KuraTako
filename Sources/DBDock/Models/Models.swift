@@ -124,14 +124,26 @@ enum DevRuntimeType: String, Codable, CaseIterable, Identifiable, Sendable {
 
 // MARK: - Unified Formula Catalog
 
+/// How an unversioned ("latest") formula's series is shown: `26.x` or `8.6`.
+enum LatestSeriesStyle: Sendable { case major, majorMinor }
+
 struct FormulaSpec<Owner: Hashable & Sendable>: Identifiable, Hashable, Sendable {
-    let owner: Owner, formula: String, tap: String?, displayVersion: String, subtitle: String, lts: Bool
+    /// `displayVersion` is the full label for versioned formulae and the fallback series for `latest` ones.
+    let owner: Owner, formula: String, tap: String?, displayVersion: String, subtitle: String, lts: Bool, latest: LatestSeriesStyle?
     var id: String { formula }
     var shortFormulaName: String { formula.split(separator: "/").last.map(String.init) ?? formula }
 
-    init(_ owner: Owner, _ formula: String, _ displayVersion: String, _ subtitle: String, lts: Bool = false, tap: String? = nil) {
+    init(_ owner: Owner, _ formula: String, _ displayVersion: String, _ subtitle: String, lts: Bool = false, tap: String? = nil, latest: LatestSeriesStyle? = nil) {
         self.owner = owner; self.formula = formula; self.tap = tap
-        self.displayVersion = displayVersion; self.subtitle = subtitle; self.lts = lts
+        self.displayVersion = displayVersion; self.subtitle = subtitle; self.lts = lts; self.latest = latest
+    }
+
+    /// Row title. Latest formulae show the series Homebrew currently ships (when known) followed by「(最新版)」.
+    func displayTitle(latestStable: String?) -> String {
+        guard let latest else { return displayVersion }
+        let v = latestStable.map(SemanticVersion.init)
+        let series = v.flatMap { $0.major > 0 || $0.minor > 0 ? (latest == .major ? "\($0.major).x" : $0.majorMinorString) : nil } ?? displayVersion
+        return "\(series) (最新版)"
     }
 }
 
@@ -141,9 +153,9 @@ typealias RuntimeFormulaSpec = FormulaSpec<DevRuntimeType>
 enum HomebrewFormulaCatalog {
     static let all: [HomebrewFormulaSpec] = [
         .init(.mysql, "mysql@8.4", "8.4 LTS", "官方長期支援版本（推薦）", lts: true),
-        .init(.mysql, "mysql", "最新穩定版 (9.x)", "官方最新主線版本"),
+        .init(.mysql, "mysql", "26.x", "官方最新主線版本", latest: .major),
         .init(.mysql, "mysql@8.0", "8.0 LTS", "廣泛相容的經典穩定版本", lts: true),
-        .init(.mariadb, "mariadb", "最新穩定版 (11.x)", "官方最新穩定版本（推薦）", lts: true),
+        .init(.mariadb, "mariadb", "13.x", "官方最新穩定版本（推薦）", lts: true, latest: .major),
         .init(.mariadb, "mariadb@11.4", "11.4 LTS", "11.4 長期支援版本", lts: true),
         .init(.mariadb, "mariadb@10.11", "10.11 LTS", "10.11 長期支援版本（相容舊專案）", lts: true),
         .init(.mariadb, "mariadb@10.6", "10.6 LTS", "10.6 長期支援版本", lts: true),
@@ -151,26 +163,26 @@ enum HomebrewFormulaCatalog {
         .init(.postgresql, "postgresql@16", "16", "穩定企業常用版本", lts: true),
         .init(.postgresql, "postgresql@15", "15", "PostgreSQL 15 系列"),
         .init(.postgresql, "postgresql@14", "14", "PostgreSQL 14 系列"),
-        .init(.redis, "redis", "最新穩定版", "官方最新穩定版本（推薦）", lts: true),
+        .init(.redis, "redis", "8.x", "官方最新穩定版本（推薦）", lts: true, latest: .major),
         .init(.redis, "redis@6.2", "6.2", "相容舊版應用程式的 6.2 系列"),
-        .init(.valkey, "valkey", "最新穩定版 (8.x)", "Linux Foundation 開源 Redis 相容分支（推薦）", lts: true),
-        .init(.mongodb, "mongodb/brew/mongodb-community", "最新穩定版 (8.0)", "官方 Community 最新版（將自動加入 mongodb/brew tap）", lts: true, tap: "mongodb/brew"),
+        .init(.valkey, "valkey", "9.x", "Linux Foundation 開源 Redis 相容分支（推薦）", lts: true, latest: .major),
+        .init(.mongodb, "mongodb/brew/mongodb-community", "8.0", "官方 Community 最新版（將自動加入 mongodb/brew tap）", lts: true, tap: "mongodb/brew", latest: .majorMinor),
         .init(.mongodb, "mongodb/brew/mongodb-community@7.0", "7.0 LTS", "MongoDB 7.0 穩定版本", lts: true, tap: "mongodb/brew"),
         .init(.mongodb, "mongodb/brew/mongodb-community@6.0", "6.0", "MongoDB 6.0 系列", tap: "mongodb/brew"),
-        .init(.memcached, "memcached", "1.6.x", "輕量高速記憶體快取服務", lts: true),
+        .init(.memcached, "memcached", "1.6", "輕量高速記憶體快取服務", lts: true, latest: .majorMinor),
     ]
     static func specs(for engine: DatabaseEngineType) -> [HomebrewFormulaSpec] { all.filter { $0.owner == engine } }
 }
 
 enum RuntimeFormulaCatalog {
     static let all: [RuntimeFormulaSpec] = [
-        .init(.php, "php", "最新穩定版", "Homebrew 官方最新穩定版本", lts: true),
+        .init(.php, "php", "8.6", "Homebrew 官方最新穩定版本", lts: true, latest: .majorMinor),
         .init(.php, "php@8.4", "8.4", "PHP 8.4 穩定版本（推薦）", lts: true),
         .init(.php, "php@8.3", "8.3", "PHP 8.3 廣泛相容穩定版本", lts: true),
         .init(.php, "php@8.2", "8.2", "PHP 8.2 系列"),
         .init(.php, "shivammathur/php/php@8.1", "8.1", "透過 shivammathur/php 安裝 8.1 維護版本", tap: "shivammathur/php"),
         .init(.php, "shivammathur/php/php@7.4", "7.4", "透過 shivammathur/php 安裝經典 7.4 版本", tap: "shivammathur/php"),
-        .init(.node, "node", "最新版本 (Current)", "Homebrew 官方最新功能版本"),
+        .init(.node, "node", "26.x", "Homebrew 官方最新功能版本", latest: .major),
         .init(.node, "node@24", "24 LTS", "Node.js 24 長期支援版本（推薦）", lts: true),
         .init(.node, "node@22", "22 LTS", "Node.js 22 長期支援版本", lts: true),
         .init(.node, "node@20", "20 LTS", "Node.js 20 維護中長期支援版本", lts: true),

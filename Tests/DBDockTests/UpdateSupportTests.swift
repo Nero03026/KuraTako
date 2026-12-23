@@ -26,6 +26,35 @@ final class UpdateSupportTests: XCTestCase {
         XCTAssertTrue(list[1].pinned)
     }
 
+    // MARK: - latest-version labels
+
+    func testParsesStableVersionsFromBrewInfo() {
+        let output = """
+        Warning: noise
+        { "formulae": [
+            { "name": "node", "full_name": "node", "versions": { "stable": "26.15.0", "head": "HEAD" } },
+            { "name": "mongodb-community", "full_name": "mongodb/brew/mongodb-community", "versions": { "stable": "8.0.4" } },
+            { "name": "headonly", "full_name": "headonly", "versions": { "stable": null } }
+          ], "casks": [] }
+        """
+        let versions = HomebrewFormulaInfo.parseStableVersions(brewOutput: output)
+        XCTAssertEqual(versions["node"], "26.15.0")
+        XCTAssertEqual(versions["mongodb/brew/mongodb-community"], "8.0.4")
+        XCTAssertNil(versions["headonly"])
+        XCTAssertTrue(HomebrewFormulaInfo.parseStableVersions(brewOutput: "Error: No available formula").isEmpty)
+    }
+
+    func testLatestFormulaTitlesFollowHomebrewVersion() {
+        let node = RuntimeFormulaSpec(.node, "node", "26.x", "", latest: .major)
+        XCTAssertEqual(node.displayTitle(latestStable: "27.1.0"), "27.x (最新版)")
+        XCTAssertEqual(node.displayTitle(latestStable: nil), "26.x (最新版)")
+        XCTAssertEqual(node.displayTitle(latestStable: "garbage"), "26.x (最新版)")
+        let php = RuntimeFormulaSpec(.php, "php", "8.6", "", lts: true, latest: .majorMinor)
+        XCTAssertEqual(php.displayTitle(latestStable: "8.7.2_1"), "8.7 (最新版)")
+        let pinned = RuntimeFormulaSpec(.node, "node@24", "24 LTS", "", lts: true)
+        XCTAssertEqual(pinned.displayTitle(latestStable: "24.9.0"), "24 LTS")
+    }
+
     func testRejectsNonJSONOutput() {
         XCTAssertThrowsError(try HomebrewOutdatedFormula.parse(brewOutput: "Error: No available formula"))
         XCTAssertThrowsError(try HomebrewOutdatedFormula.parse(brewOutput: "{ not json }"))

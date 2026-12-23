@@ -120,6 +120,21 @@ actor HomebrewManager {
         return try HomebrewOutdatedFormula.parse(brewOutput: output)
     }
 
+    /// Stable versions Homebrew currently ships for the given formulae (local index, no network).
+    /// Formulae from a tap that isn't added yet are simply missing from the result.
+    func latestStableVersions(of formulae: [String]) async -> [String: String] {
+        guard let brew = Self.brewExecutablePath else { return [:] }
+        // One unknown formula fails the whole `brew info` call, so tap formulae are queried on their own.
+        let core = formulae.filter { !$0.contains("/") }
+        let groups = (core.isEmpty ? [] : [core]) + formulae.filter { $0.contains("/") }.map { [$0] }
+        var result: [String: String] = [:]
+        for group in groups {
+            guard let (_, output) = try? await ProcessRunner.run(executable: brew, arguments: ["info", "--json=v2", "--formula"] + group, environment: Self.brewEnvironment) else { continue }
+            result.merge(HomebrewFormulaInfo.parseStableVersions(brewOutput: output)) { _, new in new }
+        }
+        return result
+    }
+
     func upgrade(formula: String, onOutput: @escaping @Sendable (String) -> Void) async throws {
         guard let brew = Self.brewExecutablePath else { throw HomebrewError.brewNotInstalled }
         onOutput("==> 正在透過 Homebrew 更新 \(formula)...")

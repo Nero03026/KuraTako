@@ -10,6 +10,8 @@ final class InstanceStore {
     var logsByInstance: [UUID: [String]] = [:]
     var installedBinaries: [InstalledBinary] = []
     var installedRuntimes: [InstalledRuntime] = []
+    /// Stable version Homebrew currently ships, keyed by formula name; drives the「(最新版)」labels.
+    var latestFormulaVersions: [String: String] = [:]
     var remoteManifest: RemoteManifest?
     var downloadProgress: [String: Double] = [:]
     var connectionTestResults: [UUID: ConnectionTestResult] = [:]
@@ -177,6 +179,11 @@ final class InstanceStore {
         (installedBinaries, installedRuntimes) = await scan
         remoteManifest = await manifest
         if isHomebrewAvailable && settings.autoScanHomebrew { await loadOutdatedFormulae() }
+        if isHomebrewAvailable {
+            let latest = (HomebrewFormulaCatalog.all.filter { $0.latest != nil }.map(\.formula)) + (RuntimeFormulaCatalog.all.filter { $0.latest != nil }.map(\.formula))
+            let versions = await homebrewManager.latestStableVersions(of: latest)
+            if !versions.isEmpty { latestFormulaVersions = versions }
+        }
     }
 
     // MARK: - Updates
@@ -284,7 +291,7 @@ final class InstanceStore {
     }
 
     func installFormula<Owner: Hashable & Sendable>(_ spec: FormulaSpec<Owner>, displayName: String) async {
-        await runHomebrewTask(spec.formula, "安裝", enableAutoScan: true, "已透過 Homebrew 安裝 \(displayName) \(spec.displayVersion)") { try await self.homebrewManager.installFormula(formula: spec.formula, tap: spec.tap, onOutput: $0) }
+        await runHomebrewTask(spec.formula, "安裝", enableAutoScan: true, "已透過 Homebrew 安裝 \(displayName) \(spec.displayTitle(latestStable: latestFormulaVersions[spec.formula]))") { try await self.homebrewManager.installFormula(formula: spec.formula, tap: spec.tap, onOutput: $0) }
     }
 
     func uninstallHomebrewBinary(_ binary: InstalledBinary) async {
