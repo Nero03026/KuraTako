@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+---
+
+## [0.3.0] - 2026-12-30
+
 ### 新增
 - **PHP / Node.js 依專案自動切換**（#3、#4）：在終端機（zsh）`cd` 進專案時自動改用專案指定的版本，離開後恢復系統預設；只影響當下的終端機，不更動 `brew link`，KuraTako 未開啟時也能運作
   - Node.js 版本來源：`.nvmrc` → `.node-version` → `package.json` 的 `engines.node`；PHP：`.php-version` → `composer.json` 的 `config.platform.php` → `require.php`
