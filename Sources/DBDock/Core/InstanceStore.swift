@@ -27,6 +27,8 @@ final class InstanceStore {
     var selectedInstanceID: UUID?
     var isScanningBinaries = false
     var bannerMessage: String?
+    /// State of the zsh hook that switches PHP / Node.js per project (see `RuntimeAutoSwitch`).
+    var autoSwitchStatus: RuntimeAutoSwitchStatus = .unknown
 
     private(set) var paths: StoragePaths
     private let processManager = ProcessManager()
@@ -47,6 +49,7 @@ final class InstanceStore {
         loadInstances()
         if autoBootstrap {
             Task { await recoverRunningInstances(); await refreshBinariesAndManifest(); await autoStartConfiguredInstances(); startResourceMonitoring() }
+            Task { await installAutoSwitch() }
         }
     }
 
@@ -184,6 +187,11 @@ final class InstanceStore {
             let versions = await homebrewManager.latestStableVersions(of: latest)
             if !versions.isEmpty { latestFormulaVersions = versions }
         }
+    }
+
+    /// Writes the per-project switching hook and registers it in `~/.zshrc` (once). `force` restores a block the user removed.
+    func installAutoSwitch(force: Bool = false) async {
+        autoSwitchStatus = await Task.detached { RuntimeAutoSwitch.install(force: force) }.value
     }
 
     // MARK: - Updates

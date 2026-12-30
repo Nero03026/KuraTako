@@ -105,6 +105,14 @@ Sources/DBDock/
   - **NoSQL 工具**：MongoDB Compass、Another Redis Desktop Manager、Redis Insight
   - **終端機**：Terminal.app、iTerm2、Ghostty、Warp（自動開啟並執行該實例對應版本的 CLI，確保 Client 與 Server 版本一致）
 
+#### D. 開發執行環境依專案自動切換 (`RuntimeAutoSwitch`)
+- **機制**：App 啟動時將 zsh hook 寫入 `~/Library/Application Support/DBDock/shell/auto-switch.zsh`（每次覆寫為最新版），並在 `~/.zshrc` 結尾加入一段以 `# >>> KuraTako runtime auto-switch >>>` 標記的載入設定。hook 掛在 `chpwd`，切換目錄時調整該 session 的 `PATH`，不呼叫 `brew link`，App 未開啟時同樣運作。
+- **寫入 `~/.zshrc` 的原則**：只以附加方式寫入一次；已存在標記即不再寫入；`~/.zshrc` 為符號連結時寫入其目標而不取代連結；使用者刪除該段後不會自動加回（以 `shell/zshrc-installed` 記錄曾經安裝），僅能由版本管理中心「重新加入」。hook 路徑固定在家目錄下，不隨「自訂資料目錄」改變。
+- **版本來源**（由目前目錄往上層尋找，同層依序）：Node.js 為 `.nvmrc` → `.node-version` → `package.json` 的 `engines.node`；PHP 為 `.php-version` → `composer.json` 的 `config.platform.php` → `require.php`。
+- **版本比對**：掃描 `opt/node`、`opt/node@*`、`opt/php`、`opt/php@*`，以符號連結指向的 Cellar 版本作為實際版本。版本檔指定的版本，Node.js 放寬為主版本、PHP 放寬為「主.次」版本；npm / Composer 版本條件（`^`、`~`、比較運算子、`x`/`*` 萬用字元、`||`、連字號範圍）則以完整版本比對，取符合條件的最高已安裝版本。`PATH` 使用 `opt/<formula>/bin` 而非 Cellar 路徑，`brew upgrade` 後不會失效。
+- **未安裝或無法解析**：顯示提示並使用系統預設版本，不自動安裝。
+- **安全**：專案檔案視為不可信輸入。版本字串先通過字元白名單與長度檢查，僅用於樣式比對與整數比較，不經 `eval`、不進入算術運算式，也不原樣輸出無法解析的內容。
+
 ---
 
 ## 4. 本機檔案與目錄規劃
@@ -126,6 +134,8 @@ Sources/DBDock/
 │       ├── config/                 # my.cnf / postgresql.conf / redis.conf / mongod.conf
 │       ├── logs/                   # service.log / error.log
 │       └── run.pid                 # 運行中行程 PID
+├── shell/
+│   └── auto-switch.zsh             # PHP / Node.js 依專案自動切換的 zsh hook（固定位於預設目錄）
 └── settings.json                   # 全域偏好設定
 ```
 
@@ -154,6 +164,7 @@ Sources/DBDock/
 ## 6. 安全、效能與可靠性規範
 
 - **網路預設安全**：所有產生的資料庫設定檔預設僅監聽 `127.0.0.1`（不對區網開放）。
+- **不可信的專案檔案**：依專案自動切換讀取的 `.nvmrc`、`package.json`、`composer.json` 等內容不得被當成指令執行（見 3.2 D）。
 - **版本升級防呆**：
   - 同主版本小更新（如 PostgreSQL `16.2` → `16.4`）允許原地切換 Binary。
   - 跨主版本（如 MySQL `5.7` → `8.4`、PostgreSQL `15` → `17`）禁止直接掛載舊資料夾，未來 Phase 3 提供「Dump → 新實例 → Restore」安全遷移精靈。
