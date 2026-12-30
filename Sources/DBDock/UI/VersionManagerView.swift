@@ -165,6 +165,32 @@ struct VersionManagerView: View {
                 }
             }
             formulaSection(specs, isInstalled: store.isRuntimeFormulaInstalled) { await store.installFormula($0, displayName: $0.owner.displayName) }
+            autoSwitchSection(for: runtime)
+        }
+    }
+
+    @ViewBuilder
+    private func autoSwitchSection(for runtime: DevRuntimeType) -> some View {
+        Section("依專案自動切換") {
+            VStack(alignment: .leading, spacing: 6) {
+                switch store.autoSwitchStatus {
+                case .active:
+                    Label("已啟用：新開的終端機（zsh）進入專案目錄時會自動切換 \(runtime.displayName) 版本", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                case .removedByUser:
+                    HStack {
+                        Label("已停用：~/.zshrc 中的 KuraTako 設定已被移除", systemImage: "pause.circle").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("重新加入") { Task { await store.installAutoSwitch(force: true) } }.buttonStyle(.bordered)
+                    }
+                case .failed(let message):
+                    Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                case .unknown:
+                    Label("正在設定…", systemImage: "hourglass").foregroundStyle(.secondary)
+                }
+                Text(.init("版本來源（由目前目錄往上層尋找）：\(runtime.versionSourcesDescription)")).font(.caption).foregroundStyle(.secondary)
+                Text("只影響當下的終端機，不會更動上方的系統預設版本；指定的版本尚未安裝時會提示並使用系統預設版本。").font(.caption).foregroundStyle(.secondary)
+            }
+            .font(.callout).padding(.vertical, 3)
         }
     }
 

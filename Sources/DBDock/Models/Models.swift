@@ -120,6 +120,10 @@ enum DevRuntimeType: String, Codable, CaseIterable, Identifiable, Sendable {
     var accentColor: Color { self == .php ? .indigo : .green }
     var executableName: String { rawValue }
     var homebrewFormulaPrefix: String { rawValue }
+    /// Project files the zsh hook reads (nearest directory first, then in this order) to pick a version.
+    var versionSourcesDescription: String {
+        self == .php ? "`.php-version` → `composer.json` 的 `config.platform.php` → `require.php`" : "`.nvmrc` → `.node-version` → `package.json` 的 `engines.node`"
+    }
 }
 
 // MARK: - Unified Formula Catalog

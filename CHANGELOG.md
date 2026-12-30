@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+### 新增
+- **PHP / Node.js 依專案自動切換**（#3、#4）：在終端機（zsh）`cd` 進專案時自動改用專案指定的版本，離開後恢復系統預設；只影響當下的終端機，不更動 `brew link`，KuraTako 未開啟時也能運作
+  - Node.js 版本來源：`.nvmrc` → `.node-version` → `package.json` 的 `engines.node`；PHP：`.php-version` → `composer.json` 的 `config.platform.php` → `require.php`
+  - 支援 npm / Composer 版本條件（例如 `>=20 <25`、`^8.2`、`8.3.*`），選用符合條件的最高已安裝版本；指定版本尚未安裝時提示並使用系統預設版本，不自動安裝
+  - 首次啟動時於 `~/.zshrc` 結尾加入一段有標記的設定（僅一次、不更動原有內容；刪除後不會擅自加回），版本管理中心的 PHP / Node.js 頁面會顯示目前狀態
+
 ---
 
 ## [0.2.1] - 2026-12-23
